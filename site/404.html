@@ -23,48 +23,18 @@
       })();
     </script>
     <link rel="stylesheet" crossorigin href="/assets/index-DJOkJD-R.css">
-    <script type="module" crossorigin src="/assets/index-BzalNnJe.js"></script>
+    <script type="module" crossorigin src="/assets/index-DnzvmXho.js"></script>
   </head>
   <body>
     <div id="root">
       <div id="seo-home">
         <p class="sh-eyebrow">FIRST Tech Challenge</p>
-        <h1>DSIM</h1>
-        <!-- THIS IS THE LOADING SCREEN. React clears #root on mount, so everything
-             here is what a visitor looks at while the bundle parses and the Rapier
-             WASM decodes (main.tsx blocks the first render on both) — and what a
-             non-JS client sees forever. The presenting sponsor belongs on it for
-             exactly that reason. Keep it in step with `SponsorPresents`. -->
-        <!-- ⚠️ THE HREF IS UTM-TAGGED BY HAND, and it has to be: this markup ships
-             before any bundle runs, so it cannot call `sponsorLink('loading')` —
-             but an untagged link is one Offset's own analytics files under "direct"
-             and cannot attribute to us at all. The tag below IS `sponsorLink('loading')`
-             spelled out, and the smoke lane compares the two strings so they cannot
-             drift. It fires no event, for the same reason: there is no analytics
-             script on the page yet. -->
-        <!-- ⚠️ `target="_blank"` IS LOAD-BEARING, NOT POLISH. dsim also runs as a Discord
-             Activity, inside a cross-origin iframe at `<app-id>.discordsays.com` whose CSP
-             allows exactly two hosts (the two URL mappings). A bare anchor is a SAME-FRAME
-             navigation: a participant who taps this — and it is on screen for the WHOLE cold
-             boot, which on a phone with the BIOBUZZ default is the longest look anyone gets
-             at this screen — navigates the activity frame itself at a host the embed may not
-             load, and there is no back button in the embed to undo it. The three external
-             links on this page therefore ALL open in a new context, the way every external
-             link in the React tree already does (`Sponsor.tsx`, `HomeMenu.tsx`). This changes
-             only HOW the link opens — the placement and its hand-written UTM tag below are a
-             contracted obligation (docs/area/sponsor.md) and are untouched. -->
-        <p class="sh-presents">
-          Presented by
-          <a
-            href="https://offsetrobotics.com/?utm_source=dsim&amp;utm_medium=loading&amp;utm_campaign=biobuzz-2026"
-            target="_blank"
-            rel="noreferrer"
-            >Offset Robotics</a
-          >
-        </p>
-        <!-- The two games, as real links. Each is its own indexable page with its
-             own title and description (see applyRouteMeta), and these are the only
-             thing pointing a crawler at them. -->
+        <h1>Wings Up Sim</h1>
+        
+        
+        
+        
+        
         <nav class="sh-games" aria-label="Game">
           <a class="on" href="/decode">DECODE</a>
           <a href="/chain">Chain Reaction</a>
@@ -76,16 +46,8 @@
             ><b>Configure</b><span>Robot &amp; match setup</span></a
           >
           <a class="sh-btn" href="/decode/records"><b>Records</b><span>Leaderboard &amp; career</span></a>
-          <a class="sh-btn" href="/decode/download"><b>Download</b><span>Desktop app</span></a>
         </nav>
-        <p class="sh-foot">
-          <a href="/decode/changelogs">Changes</a>
-          <a href="/decode/contributors">Contributors</a>
-          <!-- external, so same rule as the sponsor link above: never a same-frame
-               navigation, because this markup is also the Discord Activity's boot screen -->
-          <a href="https://github.com/genius0412/dsim" target="_blank" rel="noreferrer">GitHub</a>
-          <a href="https://discord.gg/YB4tXnx7Pj" target="_blank" rel="noreferrer">Discord</a>
-        </p>
+        <p class="sh-foot"><a href="/LICENSE.txt">Licence</a> <a href="/NOTICE.txt">Notice</a></p>
       </div>
     </div>
   </body>
