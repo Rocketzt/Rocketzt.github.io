@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shooting zone painter · Wings Up Sim</title>
+<style>
+  :root { --bg: #0d0f14; --panel: #161a22; --line: #2a3040; --ink: #f2f4f8; --mut: #9aa3b5; --blue: #2242c7; --blue2: #4d6bff; --gold: #e0a83a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 16px; max-width: 1320px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  canvas { width: 100%; height: auto; display: block; touch-action: none; cursor: crosshair; border-radius: 8px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  button { background: #222837; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--blue2); }
+  button.on { background: var(--blue); border-color: var(--blue2); }
+  button.primary { background: var(--blue); border-color: var(--blue2); font-weight: 600; }
+  p, li { color: var(--mut); margin: 6px 0; }
+  b, strong { color: var(--ink); }
+  .key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
+  #readout { font-family: ui-monospace, Consolas, monospace; color: var(--ink); min-height: 1.4em; }
+  #status { color: var(--gold); min-height: 1.4em; }
+  textarea { width: 100%; height: 90px; background: #0b0d12; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; font: 12px ui-monospace, Consolas, monospace; }
+  input[type=range] { width: 150px; }
+  footer { color: var(--mut); font-size: 12px; text-align: center; padding: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="wrap">
+    <h1>Where can our robot score from?</h1>
+    <p>Paint the places where the <b>centre</b> of the Wings Up Turret robot can stand and score into the <b style="color:var(--gold)">gold CELL</b> (red HIVE, north cell). Balls enter it from the north side, moving south.</p>
+    <canvas id="c" width="900" height="900" aria-label="Field map to paint the shooting zone on"></canvas>
+    <div id="readout"></div>
+  </section>
+  <aside class="wrap">
+    <div class="row">
+      <button id="paint" class="on">Paint</button>
+      <button id="erase">Erase</button>
+      <button id="undo">Undo</button>
+    </div>
+    <div class="row">Brush <input id="size" type="range" min="2" max="24" step="2" value="6" /> <span id="sizeOut">6 in</span></div>
+    <p>Right-click or hold Shift to erase while painting.</p>
+    <ul style="padding-left:18px">
+      <li><span class="key" style="background:#3a4152"></span>Grey: where the sim's arc can score from right now.</li>
+      <li><span class="key" style="background:var(--blue2)"></span>Blue: your zone. The sim only lets the robot shoot where blue and grey overlap, so blue outside the grey does nothing.</li>
+      <li>Dashed rings: every 12 in from the CELL centre.</li>
+      <li>The dashed box under the cursor is the robot's size (16.5 × 15 in).</li>
+    </ul>
+    <p>You only draw this one cell. The sim mirrors it for the south cell and for the blue HIVE.</p>
+    <div class="row">
+      <button id="reset">Back to the placeholder</button>
+      <button id="fillReach">Fill all grey</button>
+      <button id="clear">Clear</button>
+    </div>
+    <div class="row">
+      <button id="copy" class="primary">Copy for Claude</button>
+      <button id="download">Download .json</button>
+    </div>
+    <div id="status"></div>
+    <p>Then paste it in the chat. Your drawing is also saved in this browser.</p>
+    <details>
+      <summary style="cursor:pointer;color:var(--mut)">Load a saved zone</summary>
+      <textarea id="importText" placeholder="Paste a zone .json here"></textarea>
+      <div class="row"><button id="import">Load</button></div>
+    </details>
+  </aside>
+</main>
+<footer>Wings Up Sim · shooting zone painter</footer>
+<script>
+(() => {
+  // Field frame in inches: x right, y up (north), origin at field centre, 144 x 144.
+  const HALF = 72, GRID = 2, N = 72;
+  const HIVE_X = 12.75, CELL_DY = 13.44, CELL_W = 20.141, CELL_D = 10.176, HIVE_HALF = 18.53;
+  const CELL = { x: -HIVE_X, y: CELL_DY };
+  const ROBOT = { l: 16.5, w: 15 };
+  const PLACEHOLDER_R = 36; // the sim's 2026-12-10 placeholder: no shots from within 36 in of the cell
+  const KEY = 'wingsup.shotZone.draft';
+
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, M = 30, S = (W - 2 * M) / (2 * HALF);
+  const toPx = (x, y) => [M + (x + HALF) * S, M + (HALF - y) * S];
+  const toIn = (px, py) => [(px - M) / S - HALF, HALF - (py - M) / S];
+
+  let zone = new Uint8Array(N * N);
+  let reach = null;
+  const undo = [];
+  let mode = 'paint';
+  let brush = 6;
+  let hover = null;
+  let down = false;
+
+  function decode(z) {
+    const b = new Uint8Array(z.n * z.n);
+    let at = 0, ins = false;
+    for (const r of z.rle) { if (ins) b.fill(1, at, Math.min(at + r, b.length)); at += r; ins = !ins; }
+    return b;
+  }
+  function encode(b) {
+    const rle = []; let cur = 0, run = 0;
+    for (let i = 0; i < b.length; i++) { if (b[i] === cur) run++; else { rle.push(run); cur = b[i]; run = 1; } }
+    rle.push(run);
+    return rle;
+  }
+  const centre = (i) => [-HALF + ((i % N) + 0.5) * GRID, -HALF + (Math.floor(i / N) + 0.5) * GRID];
+  function placeholder() {
+    const b = new Uint8Array(N * N);
+    for (let i = 0; i < b.length; i++) {
+      const [x, y] = centre(i);
+      b[i] = Math.hypot(x - CELL.x, y - CELL.y) >= PLACEHOLDER_R && (!reach || reach[i]) ? 1 : 0;
+    }
+    return b;
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify({ gridIn: GRID, n: N, rle: encode(zone) })); } catch (e) { /* private mode */ } }
+  function exportJson() {
+    return JSON.stringify({ tool: 'wingsup-shot-zone', version: 1, frame: 'red-north', robot: 'Wings Up Turret', point: 'robot centre', gridIn: GRID, n: N, rle: encode(zone) });
+  }
+  function load(text) {
+    const z = JSON.parse(text);
+    if (z.n !== N || z.gridIn !== GRID || !Array.isArray(z.rle)) throw new Error('not a 2-in, 72 x 72 zone');
+    const sum = z.rle.reduce((a, v) => a + v, 0);
+    if (sum !== N * N) throw new Error('the zone is the wrong size');
+    return decode(z);
+  }
+  function snapshot() { undo.push(zone.slice()); if (undo.length > 60) undo.shift(); }
+
+  function stroke(x, y, on) {
+    const r = brush / 2;
+    for (let i = 0; i < zone.length; i++) {
+      const [cx, cy] = centre(i);
+      if (Math.abs(cx - x) <= r + 1 && Math.abs(cy - y) <= r + 1 && Math.hypot(cx - x, cy - y) <= Math.max(r, 1.01)) zone[i] = on ? 1 : 0;
+    }
+  }
+
+  function draw() {
+    ctx.fillStyle = '#0d0f14'; ctx.fillRect(0, 0, W, W);
+    const [fx, fy] = toPx(-HALF, HALF);
+    ctx.fillStyle = '#1b1f29'; ctx.fillRect(fx, fy, 2 * HALF * S, 2 * HALF * S);
+    const cellPx = GRID * S;
+    for (let i = 0; i < zone.length; i++) {
+      const [x, y] = centre(i);
+      const [px, py] = toPx(x - GRID / 2, y + GRID / 2);
+      if (reach && reach[i]) { ctx.fillStyle = '#3a4152'; ctx.fillRect(px, py, cellPx + 0.5, cellPx + 0.5); }
+      if (zone[i]) { ctx.fillStyle = reach && !reach[i] ? 'rgba(77,107,255,0.35)' : 'rgba(77,107,255,0.8)'; ctx.fillRect(px, py, cellPx + 0.5, cellPx + 0.5); }
+    }
+    // tiles (24 in)
+    ctx.strokeStyle = 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1;
+    for (let v = -HALF; v <= HALF; v += 24) {
+      let [a, b] = toPx(v, HALF), [c, d] = toPx(v, -HALF); ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke();
+      [a, b] = toPx(-HALF, v); [c, d] = toPx(HALF, v); ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke();
+    }
+    ctx.strokeStyle = '#f2f4f8'; ctx.lineWidth = 2; ctx.strokeRect(fx, fy, 2 * HALF * S, 2 * HALF * S);
+    // rings around the cell
+    ctx.setLineDash([4, 6]); ctx.strokeStyle = 'rgba(224,168,58,0.45)'; ctx.lineWidth = 1;
+    const [ccx, ccy] = toPx(CELL.x, CELL.y);
+    for (let r = 12; r <= 96; r += 12) { ctx.beginPath(); ctx.arc(ccx, ccy, r * S, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.setLineDash([]);
+    // HIVEs
+    for (const [hx, col, name] of [[-HIVE_X, '#c0392b', 'RED HIVE'], [HIVE_X, '#2c6fd6', 'BLUE HIVE']]) {
+      const [a, b] = toPx(hx - CELL_W / 2, HIVE_HALF);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(a, b, CELL_W * S, 2 * HIVE_HALF * S);
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(a, b, CELL_W * S, 2 * HIVE_HALF * S);
+      for (const sy of [1, -1]) {
+        const [c, d] = toPx(hx - CELL_W / 2, sy * CELL_DY + CELL_D / 2);
+        const gold = hx < 0 && sy > 0;
+        ctx.fillStyle = gold ? 'rgba(224,168,58,0.85)' : 'rgba(255,255,255,0.12)';
+        ctx.fillRect(c, d, CELL_W * S, CELL_D * S);
+      }
+      const [lx, ly] = toPx(hx, 0);
+      ctx.fillStyle = col; ctx.font = '600 12px system-ui'; ctx.textAlign = 'center'; ctx.fillText(name, lx, ly + 4);
+    }
+    // arrow into the gold cell
+    const [ax, ay] = toPx(CELL.x, CELL.y + CELL_D / 2 + 9), [bx, by] = toPx(CELL.x, CELL.y + CELL_D / 2 + 1);
+    ctx.strokeStyle = '#e0a83a'; ctx.fillStyle = '#e0a83a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(bx, by + 2); ctx.lineTo(bx - 6, by - 8); ctx.lineTo(bx + 6, by - 8); ctx.fill();
+    ctx.fillStyle = '#9aa3b5'; ctx.font = '12px system-ui'; ctx.textAlign = 'center';
+    const [nx, ny] = toPx(0, HALF); ctx.fillText('north', nx, ny - 10);
+    const [sx, sy] = toPx(0, -HALF); ctx.fillText('south', sx, sy + 20);
+    // hover: brush and robot footprint
+    if (hover) {
+      const [hx, hy] = toPx(hover.x, hover.y);
+      ctx.strokeStyle = mode === 'erase' || hover.erase ? '#ff7a7a' : '#ffffff'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(hx, hy, Math.max(brush / 2, 1) * S, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      const [rx, ry] = toPx(hover.x - ROBOT.l / 2, hover.y + ROBOT.w / 2);
+      ctx.strokeRect(rx, ry, ROBOT.l * S, ROBOT.w * S); ctx.setLineDash([]);
+      ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(hx, hy, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function readout() {
+    const el = document.getElementById('readout');
+    if (!hover) { el.textContent = ''; return; }
+    const dx = hover.x - CELL.x, dy = hover.y - CELL.y;
+    const d = Math.hypot(dx, dy);
+    const off = Math.abs(Math.atan2(dx, dy) * 180 / Math.PI);
+    el.textContent = `x ${hover.x.toFixed(0)} in, y ${hover.y.toFixed(0)} in · ${d.toFixed(0)} in from the cell centre · ${off.toFixed(0)}° off straight-in`;
+  }
+
+  function evPos(e) {
+    const r = cv.getBoundingClientRect();
+    const [x, y] = toIn((e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (W / r.height));
+    return { x, y };
+  }
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture(e.pointerId);
+    down = true; snapshot();
+    const p = evPos(e); const erase = mode === 'erase' || e.button === 2 || e.shiftKey;
+    hover = { ...p, erase }; stroke(p.x, p.y, !erase); draw(); readout();
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = evPos(e); const erase = mode === 'erase' || (e.buttons & 2) !== 0 || e.shiftKey;
+    hover = { ...p, erase };
+    if (down) stroke(p.x, p.y, !erase);
+    draw(); readout();
+  });
+  const up = () => { if (down) { down = false; save(); } };
+  cv.addEventListener('pointerup', up);
+  cv.addEventListener('pointercancel', up);
+  cv.addEventListener('pointerleave', () => { hover = null; draw(); readout(); });
+
+  const status = (t) => { document.getElementById('status').textContent = t; };
+  const setMode = (m) => { mode = m; document.getElementById('paint').classList.toggle('on', m === 'paint'); document.getElementById('erase').classList.toggle('on', m === 'erase'); };
+  document.getElementById('paint').onclick = () => setMode('paint');
+  document.getElementById('erase').onclick = () => setMode('erase');
+  document.getElementById('undo').onclick = () => { const z = undo.pop(); if (z) { zone = z; save(); draw(); } };
+  document.getElementById('size').oninput = (e) => { brush = Number(e.target.value); document.getElementById('sizeOut').textContent = `${brush} in`; };
+  document.getElementById('reset').onclick = () => { snapshot(); zone = placeholder(); save(); draw(); status('Back to the placeholder (no shots within 36 in of the cell).'); };
+  document.getElementById('fillReach').onclick = () => { if (!reach) return; snapshot(); zone = reach.slice(); save(); draw(); };
+  document.getElementById('clear').onclick = () => { snapshot(); zone = new Uint8Array(N * N); save(); draw(); };
+  document.getElementById('copy').onclick = async () => {
+    const text = exportJson();
+    try { await navigator.clipboard.writeText(text); status('Copied. Paste it in the chat.'); }
+    catch (e) { document.getElementById('importText').value = text; document.querySelector('details').open = true; status('Could not copy automatically: select the text in the box below and copy it.'); }
+  };
+  document.getElementById('download').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }));
+    a.download = 'shot-zone.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  document.getElementById('import').onclick = () => {
+    try { snapshot(); zone = load(document.getElementById('importText').value); save(); draw(); status('Loaded.'); }
+    catch (e) { status(`Could not load it: ${e.message}`); }
+  };
+
+  fetch('shot-zone-reach.json').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((z) => {
+    if (z && z.n === N) reach = decode(z);
+    let saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (e) { /* private mode */ }
+    if (saved) { try { zone = load(saved); } catch (e) { zone = placeholder(); } }
+    else zone = placeholder();
+    draw();
+    if (!reach) status('Could not load the grey layer (the sim\'s current reach). Painting still works.');
+  });
+  draw();
+})();
+</script>
+</body>
+</html>
